@@ -5,7 +5,7 @@ This is a repo with all codes I used for my master thesis about DNS of curved TB
 Workflow: 
 1. Mesh generation with gmsh
 2. run neko simulation with base configuration (Dirichlet BC with (1,0,0) velocity profile)
-3. extract omega, velocites and tke at certain streamwise position and store them as .dat-files
+3. extract omega, velocities and tke at certain streamwise position and store them as .dat-files
 4. set up openfaom simulation with extracted quantities as inflow condition
     - Settings are all done inside BO_GP_spline_p10
     - In this case 10 probes at the top wall are used
