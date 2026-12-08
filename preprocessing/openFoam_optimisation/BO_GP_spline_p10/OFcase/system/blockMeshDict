@@ -1,0 +1,243 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  7
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      blockMeshDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Parametric TBL mesh.  ALL geometry/resolution values come from yTopParams.in,
+// which is written by OFpre/main_pre.py::write_yTopParams every BO iteration
+// from the settings in params.py.
+//   - change the domain height : set Ly in params.py (Ny_top auto-adapts)
+//   - change the straight part  : set plane_length in params.py
+//                                 (Lx, NxStraight, spline CPs auto-adapt;
+//                                  streamwise cell size stays fixed)
+//
+// Geometry (from params.py):  R_wall = 610,  alpha = pi/6 = 0.52360 rad (30 deg)
+//   LY_HALF = 10.5  (near-wall progression limit = delta_99 * 1.5)
+//
+// Domain = straight inlet + curved arc + straight tail.  The tail (length
+// tail_length in params.py) is appended tangentially at the arc outlet, so the
+// bottom wall is slope-continuous and the tail is a constant-Ly straight duct
+// aligned with the outflow direction.  The outflow patch sits at the tail end.
+//
+// Cell counts (from yTopParams.in):
+//   NxStraight, NxCurved, NxTail  (streamwise; dx ≈ 1.186, kept fixed)
+//   NyBot = 31            (wall -> LY_HALF, grading 23.62)
+//   NyTop = Ny - NyBot    (LY_HALF -> Ly, uniform)
+
+#include "yTopParams.in"
+
+convertToMeters 1;
+
+vertices
+(
+    // Straight-section vertices
+    (   0            0         0 )   //  0  inlet, wall
+    ( $planeLength   0         0 )   //  1  transition, wall
+    (   0           $LyHalf    0 )   //  2  inlet, lower  (y = LY_HALF)
+    ( $planeLength  $LyHalf    0 )   //  3  transition, lower
+    (   0           $Ly        0 )   //  4  inlet, top    (y = Ly)
+    ( $planeLength  $splineY10  0 )   //  5  transition, top  (onset height = theta10, adjustable; splineX10 == planeLength)
+
+    (   0            0         1 )   //  6  inlet, wall
+    ( $planeLength   0         1 )   //  7  transition, wall
+    (   0           $LyHalf    1 )   //  8  inlet, lower
+    ( $planeLength  $LyHalf    1 )   //  9  transition, lower
+    (   0           $Ly        1 )   // 10  inlet, top
+    ( $planeLength  $splineY10  1 )   // 11  transition, top  (onset height = theta10, adjustable)
+
+    // Outlet vertices (arc centred at (planeLength, -R_wall))
+    ( $outletWallX   $outletWallY    0 )   // 12  outlet, wall    (r = R_wall)
+    ( $outletLowerX  $outletLowerY   0 )   // 13  outlet, lower   (r = R_wall + LY_HALF)
+    ( $outletTopX    $outletTopY     0 )   // 14  outlet, top     (r = R_wall + Ly)
+
+    ( $outletWallX   $outletWallY    1 )   // 15  outlet, wall
+    ( $outletLowerX  $outletLowerY   1 )   // 16  outlet, lower
+    ( $outletTopX    $outletTopY     1 )   // 17  outlet, top
+
+    // Tail-section vertices (straight recovery section appended tangentially to
+    // the arc outlet; translated from vertices 12/13/14 by tailLength along the
+    // outflow direction shat = (cos alpha, -sin alpha)).
+    ( $tailWallX     $tailWallY      0 )   // 18  tail, wall    (new outflow)
+    ( $tailLowerX    $tailLowerY     0 )   // 19  tail, lower
+    ( $tailTopX      $tailTopY       0 )   // 20  tail, top
+
+    ( $tailWallX     $tailWallY      1 )   // 21  tail, wall
+    ( $tailLowerX    $tailLowerY     1 )   // 22  tail, lower
+    ( $tailTopX      $tailTopY       1 )   // 23  tail, top
+);
+
+// simpleGrading (x  y  z)
+//   NyBot block: grading 23.62  (progression 1.11111^30, cells grow from wall)
+//   NyTop block: grading 1      (uniform)
+
+blocks
+(
+    // Straight section
+
+    // Block 0: wall -> LY_HALF
+    hex ( 0  1  3  2   6 7 9 8 )    ( $NxStraight $NyBot  1 )  simpleGrading ( 1  23.62  1 )
+
+    // Block 1: LY_HALF -> Ly
+    hex ( 2  3  5  4   8 9 11 10 )  ( $NxStraight $NyTop  1 )  simpleGrading ( 1   1     1 )
+
+    // Curved section
+
+    // Block 2: wall -> LY_HALF
+    hex ( 1  12  13  3   7 15 16 9 )  ( $NxCurved $NyBot  1 )  simpleGrading ( 1  23.62  1 )
+
+    // Block 3: LY_HALF -> Ly
+    hex ( 3  13 14  5   9 16 17 11 )  ( $NxCurved $NyTop  1 )  simpleGrading ( 1   1     1 )
+
+    // Tail (straight recovery) section -- coarsens streamwise toward the outlet
+    // (x-grading $tailExpansion = last/first cell; first cell matches the arc).
+
+    // Block 4: wall -> LY_HALF
+    hex ( 12 18 19 13   15 21 22 16 )  ( $NxTail $NyBot  1 )  simpleGrading ( $tailExpansion  23.62  1 )
+
+    // Block 5: LY_HALF -> Ly
+    hex ( 13 19 20 14   16 22 23 17 )  ( $NxTail $NyTop  1 )  simpleGrading ( $tailExpansion   1     1 )
+);
+
+
+// Arc midpoints at angle alpha/2 = pi/12 = 0.26180 rad:
+//   midX = planeLength + r * sin(alpha/2),  midY = -R_wall + r * cos(alpha/2)
+//   Wall arc (r=R_wall):       from yTopParams.in ($arcWallX/Y)
+//   Lower arc (r=R_wall+LyHalf): from yTopParams.in ($arcLowerX/Y)
+//   Top boundary:              parametric spline.  theta2..theta9 over the
+//     curved arc (vertex 5 -> 14); theta10 = onset vertex 5/11 height;
+//     theta11 = interior point of the straight top edge (vertex 4 -> 5).
+
+edges
+(
+    // z = 0 face
+    arc  1  12  ( $arcWallX  $arcWallY  0 )
+    arc  3  13  ( $arcLowerX  $arcLowerY  0 )
+
+    // z = 1 face
+    arc 7 15  ( $arcWallX  $arcWallY  1 )
+    arc 9 16  ( $arcLowerX  $arcLowerY  1 )
+
+    // Straight-section top boundary spline (inlet vertex 4 -> onset vertex 5).
+    // One interior control point splineX11/Y11 (k=-0.5, at planeLength-0.5*_seg)
+    // lets the optimizer shape the wall as it APPROACHES the onset, so a smooth
+    // ZPG can be carried through the straight->curved transition.  The onset
+    // vertex 5/11 itself is theta10 (see vertices block).
+    spline 4 5
+    (
+        ($splineX11 $splineY11 0)
+    )
+
+    spline 10 11
+    (
+        ($splineX11 $splineY11 1)
+    )
+
+    // Curved-section top boundary spline (theta2..theta9 from yTopParams.in).
+    // splineX9 (k=0.5) is nearest the curve onset (vertex 5); splineX2 (k=5) nearest outlet (vertex 14).
+    spline 5 14
+    (
+        ($splineX9 $splineY9 0)
+        ($splineX8 $splineY8 0)
+        ($splineX7 $splineY7 0)
+        ($splineX6 $splineY6 0)
+        ($splineX5 $splineY5 0)
+        ($splineX4 $splineY4 0)
+        ($splineX3 $splineY3 0)
+        ($splineX2 $splineY2 0)
+    )
+
+    spline 11 17
+    (
+        ($splineX9 $splineY9 1)
+        ($splineX8 $splineY8 1)
+        ($splineX7 $splineY7 1)
+        ($splineX6 $splineY6 1)
+        ($splineX5 $splineY5 1)
+        ($splineX4 $splineY4 1)
+        ($splineX3 $splineY3 1)
+        ($splineX2 $splineY2 1)
+    )
+);
+
+
+boundary
+(
+    inflow
+    {
+        type    patch;
+        faces
+        (
+            ( 0 6 8  2 )
+            ( 2 8 10  4 )
+        );
+    }
+
+    // outflow is now at the downstream end of the straight tail; the old
+    // arc-end faces (12 13 16 15)/(13 14 17 16) are now internal.
+    outflow
+    {
+        type    patch;
+        faces
+        (
+            (  18 19 22 21 )
+            (  19 20 23 22 )
+        );
+    }
+
+    bottomwall
+    {
+        type    wall;
+        faces
+        (
+            (  0  1 7 6 )
+            (  1  12 15 7 )
+            ( 12 18 21 15 )
+        );
+    }
+
+    topwall
+    {
+        type    patch;
+        faces
+        (
+            (  4 10 11  5 )
+            (  5 11 17 14 )
+            ( 14 17 23 20 )
+        );
+    }
+
+    frontAndBack
+    {
+        type    empty;
+        faces
+        (
+            (  0  2  3  1 )
+            (  2  4  5  3 )
+            (  1  3  13  12 )
+            (  3  5  14  13 )
+            ( 6 7 9 8 )
+            ( 8 9 11 10 )
+            ( 7 9 16 15 )
+            ( 9 11 17 16 )
+            ( 12 13 19 18 )
+            ( 13 14 20 19 )
+            ( 15 16 22 21 )
+            ( 16 17 23 22 )
+        );
+    }
+);
+
+mergePatchPairs ();
+
+// ************************************************************************* //

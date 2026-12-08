@@ -1,3 +1,6 @@
+# Script to extract omega, velocity and tke at RE_theta = 1000 from a neko reference simulation 
+# These data are used then as inflow conition for the OpenFOAM simulation
+
 
 import re
 import numpy as np
@@ -18,9 +21,7 @@ from pysemtools.datatypes.utils import extrude_2d_sem_mesh
 import pysemtools.interpolation.utils as interp_utils
 from os.path import join
 from pysemtools.interpolation.probes import Probes
-from OF_interpolation_functions import *
-from TBL_pp_function import *
-#from TBL_pp_plots import *
+from postprocessing.openfoam.TBL_pp_functions import *
 from pysemtools.postprocessing.statistics.RS_budgets_interpolatedPoints_notMPI import read_interpolated_stat_hdf5_fields
 from pysemtools.postprocessing.statistics.RS_budgets import interpolate_all_stat_and_pstat_fields_onto_points
 from pysemtools.postprocessing.statistics.RS_budgets import convert_2Dstats_to_3D
@@ -31,9 +32,8 @@ np.set_printoptions(threshold=np.inf)
 
 
 top_dir = "/lustre/iwst/iwst128h/TBL/R100_deg30/referenceTW/fast_pol7_restart_stats_650_24_24"
-#top_dir = '/home/woody/iwst/iwst128h/TBL/DirOutflow_325_20_19_planeTBL'
+
 neko_data = top_dir
-#neko_data = os.path.join(top_dir + '/neko_output')
 
 stats_dir        = os.path.join(top_dir + '/' + 'openfoam_postprocess')
 stats2D_filename = "batches_fluid_stats00.f00000"
@@ -60,16 +60,12 @@ if_pass_points_to_rank0_only     = True     # pass all points to rank0 only. thi
 
 CASE    = "/lustre/iwst/iwst128h/TBL/R100_deg30/optimizedTW/pressure_tests/OFcase"
 
-#DATA_PATH = "/lustre/iwst/iwst128h/TBL/650_20_12_curvedTBL_DirTW_outflow_long/postprocess"
 case_name = "."
 
 bottomwall_name = "bottomwall"
 inflow_name = "inflow"
 do_interpolation = True
 read_budgets_file = True
-
-#xyz, Nstruct = read_openfoam_interpol_point(CASE, bottomwall_name)
-#x_wall, y_wall, z_wall = readmesh(CASE, boundary=bottomwall_name)
 
 x_in, y_in, z_in = readmesh(CASE, boundary=inflow_name)
 y_indeces = y_in.argsort()
@@ -80,22 +76,21 @@ print('yindeces', y_indeces)
 print('y unsorted', y_in_unsorted)
 
 # Cut off OF mesh points above DNS domain height (DNS tops out at y=24.5)
-DNS_y_max = 24.5
+DNS_y_max = 24.5                      # height of neko domain, change if you change domain size
 y_cutoff_mask = y_in <= DNS_y_max
-ny_full = y_cutoff_mask.size          # total number of OF inflow faces (before cutoff)
+ny_full = y_cutoff_mask.size          # total number of OpenFoam inflow faces (before cutoff)
 y_in = y_in[y_cutoff_mask]
 y_indeces = y_indeces[y_cutoff_mask]
 n_upper = ny_full - len(y_in)         # number of faces cut off (y > DNS_y_max)
 print(f"Cutoff at y={DNS_y_max}: keeping {y_cutoff_mask.sum()} of {ny_full} points ({n_upper} upper faces will be padded)")
 
-## vlt lieber nicht sortieren??
-#y_in = np.sort(y_in)
-x_inf = 0
-nx = 1
-ny = len(y_in)
-nz = 1
 
-x_Retheta_offset = 275
+x_inf = 0
+nx = 1          # only one slice in y-direction required       
+ny = len(y_in)
+nz = 1          # only one slice in y-direction required  
+
+x_Retheta_offset = 275      # x-position where Re_theta = 100 in neko simulation
 x_inf += x_Retheta_offset
 Nstruct = [ny, nx, nz]
 X, Y = np.meshgrid(x_inf, y_in)
@@ -150,7 +145,6 @@ if do_interpolation:
 
     fname_averaged  = 'averaged_and_renamed_interpolated_fields.hdf5'
     def av_func(x):
-        # return x
         return sc.ndimage.gaussian_filter( x , 5 , axes=1 )
 
     if comm.Get_rank() == 0:
@@ -163,13 +157,13 @@ if do_interpolation:
                 av_func , 
                 output_fname = fname_averaged
                 ) 
-
-    
-        
+            
         calculate_budgets_in_Cartesian(
                         path_to_files   = path_to_files , 
                         input_filename  = fname_averaged ,
                         output_filename = fname_budget )
+
+# read budgets, compute boundary layer thicknesses and extract tke, omega and velocities        
 if comm.Get_rank() == 0: 
     if read_budgets_file:
         if comm.Get_rank() == 0: 
@@ -192,8 +186,7 @@ if comm.Get_rank() == 0:
                 TurbTrans_ij    = np.array(input_file['TurbTrans_ij']) 
                 VelPressGrad_ij = np.array(input_file['VelPressGrad_ij']) 
                 ViscDiff_ij     = np.array(input_file['ViscDiff_ij'])
-                
-             
+            
                 dUidXj  = np.reshape( dUidXj , (Nxyz[0],Nxyz[1],Nxyz[2],3,3) , order="F" )
             
                 Rer = np.float64(input_file['Rer_here'])

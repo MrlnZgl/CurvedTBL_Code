@@ -15,13 +15,6 @@ pre-differentiated SEM field interpolated onto the structured grid, and each car
 its own element-face error. The errors do not cancel, so a ~1e-4 relative error in
 d<uuu>/dx becomes a ~100% error in the transport term.
 
-Measured on R100_deg90 reference/hsmg/restart13_poly7 (Re_theta = 3000 station):
-    t-diff high-wavenumber content   0.0062 -> 0.00006   (100x smoother)
-    k-budget rms residual            0.0190 -> 0.00045   (42x better closure)
-    integral of t-diff over the BL   -2.00  -> -0.055    (must be ~0)
-Only the streamwise normal-stress component is affected; vv, ww and uv are already
-fine (factor 1.0x), and the TKE budget inherits the uu error through the trace.
-
 The fix: form <u_i'u_j'u_k'> from the stored primitives and differentiate it HERE,
 on the smooth structured grid, with a Savitzky-Golay operator. No cancellation, no
 element-face kinks, no Neko re-run.
@@ -36,8 +29,6 @@ Right after TurbTrans_ij is read from the budget file and BEFORE the rotate_* ca
 The returned array has the same shape/layout/Cartesian frame as the one it replaces,
 so rotate_6c2D_tensor and everything downstream are unchanged.
 
-NOTE this only fixes turbulent transport. The near-wall (y+ < ~10) imbalance on the
-curved wall is a separate issue and is not touched here.
 """
 
 import numpy as np

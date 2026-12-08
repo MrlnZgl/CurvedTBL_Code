@@ -1,3 +1,6 @@
+# SCirpt do plot directly from the postprocessed data 
+# can be used for fast visual evaluation of data
+
 import numpy as np
 import scipy as sc
 import pyvista as pv
@@ -14,8 +17,7 @@ import plot_style  # applies all matplotlib rcParams / backend setup on import
 add_schlatter_reference = True
 add_jimenez_reference = True
 
-top_dir = '/Users/marleneziegler/Desktop/5. Semester/Masterarbeit/TBL/reference_data'
-
+top_dir = ''
 stats_dir        = top_dir
 
 # --- reference-data loading -------------------------------------------------
@@ -223,20 +225,7 @@ def _moving_average(a, window):
     return np.convolve(a_pad, kernel, mode='valid')
 
 def plot_clauser(s, dStar, tauW_over_rho, P_e, smooth_len=0.0, polyorder=3):
-    """Clauser pressure-gradient parameter
 
-        beta(s) = dStar(s) / tau_w(s) * dP_e/ds
-
-    tauW_over_rho is tau_w/rho and P_e is the edge (kinematic) pressure p_e/rho,
-    so rho cancels and beta is dimensionless. s is the streamwise arc length and
-    P_e the edge pressure sampled at each station (same length as s).
-
-    dP_e/ds is obtained with a Savitzky-Golay filter (local polynomial fit,
-    differentiated analytically) -- far cleaner than differentiating a noisy
-    finite difference. smooth_len is the filter window length in units of s
-    (larger = smoother); polyorder is the local polynomial degree. Set
-    smooth_len to 0 to fall back to a plain finite difference.
-    """
     from scipy.signal import savgol_filter
     # raw (unsmoothed) beta, kept only for visual comparison
     beta = dStar / tauW_over_rho * np.gradient(P_e, s)
@@ -275,21 +264,6 @@ def plot_clauser(s, dStar, tauW_over_rho, P_e, smooth_len=0.0, polyorder=3):
     return beta_smooth
 
 def plot_pressure_over_s(s, P_e, s_marks=None, s_max=None):
-    """Raw pressure along the wall arc length s -- no derivative, no dStar/tau_w
-    scaling, no smoothing.
-
-    This is the most direct view of the pressure gradient there is: the only thing
-    that matters is the CHANGE in P over a stretch of s, because the datum is
-    arbitrary (an incompressible solve fixes p only up to a constant, so the level
-    differs between runs and must never be compared). Use this to judge whether a
-    case accelerates (p falling) or decelerates (p rising) before looking at
-    anything derived. beta in particular multiplies dP/ds by dStar/tau_w, which can
-    differ substantially between two cases and makes their beta curves look more
-    alike (or less) than their actual pressure gradients are.
-
-    s_marks: optional list of s values to mark with vertical lines (e.g. the arc
-    entry/exit, where the curvature jumps and every s-derivative spikes).
-    """
     plt.figure(51, figsize=plot_style.set_size(width_pts=455.24408, fraction=.495))
     plt.plot(s, P_e, color='C0')
     for sm in (s_marks or []):
@@ -304,15 +278,6 @@ def plot_pressure_over_s(s, P_e, s_marks=None, s_max=None):
 
 
 def plot_dpds_over_s(s, P_e, smooth_len=0.0, polyorder=3, s_marks=None, s_max=None):
-    """dP/ds along the wall arc length s -- beta without the dStar/tau_w prefactor.
-
-    Same Savitzky-Golay option as plot_clauser(): smooth_len is the window in units
-    of s, 0 (default) falls back to a plain np.gradient, matching what
-    write_beta_dpds() puts in the txt file. If the case has a short-wavelength
-    ripple in p, differentiating amplifies it (a derivative multiplies amplitude by
-    2*pi/lambda), so a small wiggle in p can dominate dP/ds -- set smooth_len to a
-    few times the ripple wavelength to see the underlying trend instead.
-    """
     from scipy.signal import savgol_filter
     ds_mean = np.mean(np.diff(s))
     if smooth_len and smooth_len > 0:
@@ -347,17 +312,6 @@ def _anchor_index(s, s_anchor):
 
 
 def plot_delta_pressure_over_s(s, P_w, s_anchor=None, s_marks=None, s_max=None):
-    """Wall pressure RELATIVE to its value at s_anchor: p_w(s) - p_w(s_anchor).
-
-    This is the plot to use when comparing two cases. An incompressible solve fixes
-    p only up to an additive constant, so the absolute level carries no information
-    and differs arbitrarily between runs -- subtracting the value at a common anchor
-    (e.g. the start of the bend) removes it and leaves only the physically
-    meaningful part: how far the pressure has risen or fallen since the anchor.
-
-    Unlike beta this has no dStar/tau_w prefactor, so it shows the imposed pressure
-    gradient without the boundary layer's own response mixed in.
-    """
     i0 = _anchor_index(s, s_anchor)
     plt.figure(53, figsize=plot_style.set_size(width_pts=455.24408, fraction=.495))
     plt.plot(s, np.asarray(P_w) - P_w[i0], color='C0')
@@ -374,13 +328,6 @@ def plot_delta_pressure_over_s(s, P_w, s_anchor=None, s_marks=None, s_max=None):
 
 
 def plot_Ue_over_s(s, Uinf, s_anchor=None, s_marks=None, s_max=None):
-    """Edge velocity normalised by its value at s_anchor, U_e(s)/U_e(s_anchor).
-
-    The most direct statement of "is this a ZPG": a true zero-pressure-gradient
-    boundary layer has a constant edge velocity, so this curve should be flat at 1.
-    Needs no explanation of what beta means, and (like plot_delta_pressure_over_s)
-    carries no dStar/tau_w prefactor.
-    """
     i0 = _anchor_index(s, s_anchor)
     plt.figure(54, figsize=plot_style.set_size(width_pts=455.24408, fraction=.495))
     plt.plot(s, np.asarray(Uinf) / Uinf[i0], color='C0')
@@ -398,17 +345,6 @@ def plot_Ue_over_s(s, Uinf, s_anchor=None, s_marks=None, s_max=None):
 
 def plot_accel_param_over_s(s, Uinf, fluid_nu, smooth_len=0.0, polyorder=3,
                             s_marks=None, s_max=None):
-    """Acceleration parameter K = (nu/U_e^2) dU_e/ds along the arc length.
-
-    Standard in the TBL literature for exactly the "how far from ZPG am I" question
-    (K > 0 accelerating/favourable, K < 0 decelerating/adverse; |K| ~ 3e-6 is the
-    usual relaminarisation threshold), so a reader recognises it without being
-    walked through a definition.
-
-    Like plot_dpds_over_s this is a derivative, so a short-wavelength ripple in U_e
-    gets amplified by 2*pi/lambda -- set smooth_len to a few times the ripple
-    wavelength to see the trend underneath.
-    """
     from scipy.signal import savgol_filter
     s = np.asarray(s, dtype=float); Ue = np.asarray(Uinf, dtype=float)
     ds_mean = np.mean(np.diff(s))
@@ -464,13 +400,6 @@ def plot_reynolds_numbers(x, Re_dStar, Re_theta):
     # plt.plot(x , Re_delta99 , 'r' , label=r'$Re_{\delta_{99}}$')
     plt.plot(x , Re_dStar , 'g', label=r'$Re_{\delta^*}$' )
     plt.plot(x , Re_theta , 'b' , label=r'$Re_{\theta}$' )
-    #if kkk==1:
-     #   plt.plot(refdata_X , refdata_RedStar , '--g' , label=r'$Re_{\delta^*}$ Ref.' )
-      #  plt.plot(refdata_X , refdata_ReTheta , '--b' , label=r'$Re_{\theta}$ Ref.' )
-        # plt.plot(refdata_X , theta_trunc , '--b' , label=r'$\theta$ trunc.' )
-    # plt.plot(refdata_X , refdata_RedStar , ':g' , label='Eitel Amor et al' )
-    # plt.plot(refdata_X , refdata_ReTheta , '--k' , label='Eitel Amor et al' )
-    # plt.ylim([0, 50])
     plt.xlim([0, np.max(x)])
     # nanmax: stations whose BL exceeds the sampled wall-normal height come back NaN
     # from calculate_TBL_quantities; ignore them here instead of crashing set_ylim.
@@ -478,8 +407,6 @@ def plot_reynolds_numbers(x, Re_dStar, Re_theta):
     plt.ylim([0, 1.1*ymax if np.isfinite(ymax) else 1.0])
     plt.legend()
     plt.xlabel(r's')
-    # plt.savefig('reynolds_numbers.png')
-    # plt.savefig('reynolds_numbers.pdf', format = 'pdf')
     plot_style.save('reynolds_numbers')
     plt.close()
     
@@ -488,8 +415,6 @@ def plot_u(y, delta99, UVW, Uinf, ix_plot, plot_spos, plot_Re_theta):
     plt.figure(7, figsize=plot_style.set_size(width_pts=455.24408, fraction=.495))
     for i, ix in enumerate(ix_plot):
         plt.plot(y/delta99[ix],UVW[:,ix,0,0]/Uinf[ix], label=rf's = {plot_spos[i]:.0f}, $Re_\theta$ = {plot_Re_theta[i]:.0f}')
-    # plt.plot(refdata_yoverd99,refdata_up)
-    #plt.plot(y/delta99[ix],UVW[:,ix,0,0]/Uinf[ix])
     plt.xlim([0, 1.2  ])
     plt.ylim([0, 1.05 ])
     plt.xlabel(r'$y/\delta_{99}$')
@@ -497,8 +422,6 @@ def plot_u(y, delta99, UVW, Uinf, ix_plot, plot_spos, plot_Re_theta):
     plt.yticks(np.arange(0,1.1,.1))
     plt.grid(which='both')
     plt.legend()
-    # plt.savefig('u_over_y')
-    # plt.savefig('UoverYdelta99.pdf', format = 'pdf')
     plot_style.save('u_over_y')
     plt.close()
     
@@ -537,8 +460,6 @@ def plot_near_wall_u(y, delta_nu, UVW, u_tau, ix_plot, plot_spos, plot_Re_theta,
     plt.xlabel('$y^+$')
     plt.ylabel('$U^+$')
     plt.legend()
-    # plt.savefig('UplusNearWall')
-    # plt.savefig('UplusNearWall.pdf', format = 'pdf')
     plot_style.save('UplusNearWall')
     plt.close()
     
@@ -582,13 +503,10 @@ def plot_fluctuations(y, delta_nu, u_tau, Rij, ix_plot, plot_spos, plot_Re_theta
             'dash-dot: Jimenez closest $Re_\\theta$' if add_jimenez_reference else None,
         ]))
         plt.title(note)
-   # plt.xlim([.5, 1000])
-    #plt.ylim([-3, 10])
+
     plt.xlabel(r'$y^{+}$')
     plt.ylabel(r'$\langle u_i u_j \rangle^+$')
     plt.legend()
-    # plt.savefig('fluctuations')
-    # plt.savefig('fluctuations.pdf', format = 'pdf')
     plot_style.save('fluctuations')
     plt.close()
 
@@ -628,7 +546,6 @@ def plot_RMS(y, delta_nu, u_tau, Rij, ix_plot, plot_spos, plot_Re_theta, ref=Non
     plt.legend()
     plt.xlim([.5, 1000])
     plt.ylim([0, 3.5])
-    # plt.savefig('RMS.pdf', format = 'pdf')
     plot_style.save('RMS')
     plt.close()
     
@@ -638,7 +555,6 @@ def plot_Re_theta(Re_theta, tauW_over_rho, Uinf):
     if kkk==1:
         plt.plot(Re_theta , .024 * Re_theta**(-0.25) , ':g' , label='Smits et al')
         plt.plot(Re_theta , 2 / (1/.384*np.log(Re_theta)+4.127  )**2 , ':r' , label='Coles–Fernholz')
-        #plt.plot(refdata_ReTheta , refdata_cf , '--k' , label='Ref.')
     plt.xlim([0, np.max(Re_theta)])
     plt.xlabel(r'$Re_{\theta}$')
     plt.ylabel(r'$c_f$')
@@ -652,7 +568,7 @@ def plot_ReTheta_ReTau(Re_theta, Re_tau):
     plt.xlabel(r'$Re_{\theta}$')
     plt.ylabel(r'$Re_{\tau}$')
     plt.legend()
-    # plt.show()
+
     
 def plot_budgets(plot_spos, names,  ix_plot, y, delta_nu, u_tau, Prod_ij, Conv_ij, Diss_ij,PRS_ij, PressTrans_ij , TurbTrans_ij, ViscDiff_ij, Res_ij, plot_Re_theta, ref=None):
     # ref: optional dict with a reference (e.g. flat-plate/config2) dataset, plotted
@@ -717,8 +633,6 @@ def plot_budgets(plot_spos, names,  ix_plot, y, delta_nu, u_tau, Prod_ij, Conv_i
             # plt.xlim((0, 5))
             plt.legend([label for label, _, _ in terms])
             name = f'budget_Re{plot_Re_theta[x]:.0f}_{names[k]}'
-            # plt.savefig(name, dpi = 200, format = 'png')
-            # plt.savefig(name+'.pdf', format = 'pdf')
             plot_style.save(name)
             plt.close()
 
@@ -777,7 +691,6 @@ def plot_k_budgets(Nxyz,names,  ix_plot, y, delta_nu, u_tau, Prod_ij, Conv_ij, D
         plt.title(title)
         plt.legend([label for label, _, _ in terms])
         Re_tag = f'_Re{plot_Re_theta[xi]:.0f}' if plot_Re_theta is not None else f'_{xi}'
-        # plt.savefig('budget_k'+Re_tag, dpi = 200)
         plot_style.save('budget_k'+Re_tag)
         plt.close()
 
@@ -810,7 +723,6 @@ def plot_premultiplied_bugets(plot_spos,names, colors,  ix_plot, y, delta_nu, u_
             plt.ylabel(names[k])
             # plt.xlim((0, 5))
             plt.legend(('Production', 'Convection','Dissipation','PRS','Pres. Trans.','Turb. Tran.','Visc. Diff','Residual'))
-            # plt.savefig('prem_budget_s'+ str(plot_spos[x])+names[k], dpi = 200)
             plot_style.save('prem_budget_s'+ str(plot_spos[x])+names[k])
             plt.close()
     
@@ -842,10 +754,8 @@ def plot_premultiplied_bugets(plot_spos,names, colors,  ix_plot, y, delta_nu, u_
     plt.xlim((0.5,1000))
     plt.ylim((-6, 6))
     plt.xlabel(r'$y^{+}$')
-    #plt.ylabel('Energy budgets')
     plt.title("Energy budgets for k")
     plt.legend(('Production','Convection','Dissipation','PRS','Pres. Trans.','Turb. Tran.','Visc. Diff','Residual'))
-    # plt.savefig('prem_budget_k', dpi = 200)
     plot_style.save('prem_budget_k')
     plt.close()
     

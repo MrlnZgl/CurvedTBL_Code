@@ -1,0 +1,53 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  7  
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       volVectorField;
+    object      U;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+#include "U_IC_new"
+
+dimensions      [0 1 -1 0 0 0 0];
+
+
+internalField   uniform (1 0 0);
+
+
+boundaryField
+{
+    inflow
+    {
+        type            fixedValue;
+	    value             $U_inflow;
+    }
+    outflow
+    {
+        type            zeroGradient;
+    }
+
+    bottomwall
+    {
+        type            noSlip;
+    }
+    
+    topwall
+    {
+        type            slip;
+    }
+
+    frontAndBack
+    {
+        type            empty;
+    }
+}
+}
+
+// ************************************************************************* //

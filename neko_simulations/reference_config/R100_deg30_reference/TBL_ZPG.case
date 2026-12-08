@@ -1,0 +1,100 @@
+{
+"version": 1.0,
+"case": {
+//    "restart_file": "previous.chkp",
+    "mesh_file": "mesh.nmsh",
+    "output_at_end": true,
+    "job_timelimit": "23:53:00",
+    "output_boundary": true,
+    "output_checkpoints": false,
+    "checkpoint_control": "simulationtime",
+    "checkpoint_value": 500.0,
+    "time": {
+        "start_time":  0.0,  //for restart from field file put here time from restart file
+        "end_time": 6000.0,
+        "timestep": 0.005,
+        "variable_timestep": true,
+        "target_cfl": 0.5,
+        "cfl_deviation_tolerance": 0.1
+    },
+    "numerics": {
+        "time_order": 3, //decrease this for the developing runs
+        "polynomial_order": 7, //decrease this for the developing runs
+        "dealias": true
+    },
+    "fluid": {
+        "scheme": "pnpn",
+        "rho": 1,
+        "mu": 0.00070,
+        "initial_condition": {
+            "type": "user"
+// use this for restart from field file:
+//            "type": "field",  
+//	    "file_name": "field0.f00013" 
+        },
+        "velocity_solver": {
+            "type": "cg",
+            "preconditioner": {
+                    "type": "jacobi"
+            },
+            "projection_space_size": 0,
+            "absolute_tolerance": 1e-7,
+            "max_iterations": 20
+        },
+        "pressure_solver": {
+            "type": "gmres",
+            "preconditioner": {
+                    "type": "hsmg"
+            },
+            "projection_space_size": 0,
+            "absolute_tolerance": 1e-4,
+            "max_iterations": 25
+        },
+        "inflow_condition": {
+            "type": "user"
+        },
+        "source_terms": 
+        [
+            {
+                "type": "user"
+            }
+        ],
+        "boundary_conditions": [
+            {
+                "type": "no_slip",
+                "zone_indices": [13]
+            },
+            {
+                "type": "outflow+dong",
+                "zone_indices": [14]
+            },
+            {
+                "type": "user_velocity",
+                "zone_indices": [12]
+            },
+            {
+		"type": "user_velocity",
+                "zone_indices": [11]
+            }
+        ],
+        "output_control": "simulationtime",
+        "output_value": 2
+    },
+   "simulation_components":
+   [
+    {
+      "type": "lambda2" // stored in the temperature field, check docs for more details on sim_comps
+    },
+    {
+      "type": "fluid_stats",
+      "output_control": "simulationtime",
+      "output_value": 100.0,
+      "start_time": 3200.0,
+      "compute_control": "tsteps",
+      "compute_value": 50,
+      "avg_direction":"z",
+      "set_of_stats": "full"
+    }
+   ]
+}
+}

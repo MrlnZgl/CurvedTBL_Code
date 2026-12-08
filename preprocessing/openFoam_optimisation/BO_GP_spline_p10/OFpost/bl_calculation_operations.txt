@@ -1,0 +1,188 @@
+================================================================================
+ BOUNDARY-LAYER QUANTITIES — CALCULATION OPERATIONS
+ Source: OFpost/main_post.py , function bl_calc()
+ Curved (zero-pressure-gradient target) turbulent boundary layer, OpenFOAM v13
+================================================================================
+
+This file documents, step by step, the operations performed in bl_calc() to
+obtain the boundary-layer quantities. Symbols:
+
+    i        streamwise station index (cell column),      i = 0 ... Nx-1
+    j        wall-normal index (cell row),                j = 0 ... Ny-1
+    U[j,i]   streamwise velocity at cell (j,i)            [from load_data]
+    p[j,i]   kinematic pressure at cell (j,i)             [from load_data]
+    tau_w[i] wall shear stress at station i               [from load_data]
+    xc[i]    x-coordinate of cell centre at station i
+    yc[j,i]  y-coordinate of cell centre
+    U_infty  reference free-stream velocity (input)
+    nu       kinematic viscosity (read from transportProperties)
+
+Geometry parameters (from params.py):
+    Nx_straight   number of straight-section columns
+    plane_length  x-location where the straight wall ends / arc begins
+    R_wall        radius of the curved bottom wall
+
+
+--------------------------------------------------------------------------------
+ STEP 0 — INPUT DATA
+--------------------------------------------------------------------------------
+Fields U, Uy, p are read from the OpenFOAM time directory and reshaped from the
+4-block mesh (straight-bottom, straight-top, curved-bottom, curved-top) into
+2D arrays of shape (Ny_total, Nx_total).
+
+Wall shear stress tau_w is read from the 'bottomwall' patch of the
+wallShearStress field:
+    - straight section:  tau_w = |tau_x|              (x-component)
+    - curved  section:   tau_w = sqrt(tau_x^2+tau_y^2)  (magnitude, because the
+                         wall tangent rotates along the arc)
+
+
+--------------------------------------------------------------------------------
+ STEP 1 — WALL-NORMAL DISTANCE  d_n[j,i]
+--------------------------------------------------------------------------------
+The distance of each cell centre from the bottom wall is needed because the
+wall is partly flat and partly curved.
+
+  Straight section (i < Nx_straight):   wall is flat at y = 0
+        d_n[j,i] = yc[j,i]
+
+  Curved section (i >= Nx_straight):    wall is an arc of radius R_wall whose
+        centre is at (plane_length, -R_wall). The wall-normal distance is the
+        radial distance from that centre minus the radius:
+        d_n[j,i] = sqrt( (xc[j,i] - plane_length)^2 + (yc[j,i] + R_wall)^2 )
+                   - R_wall
+
+All boundary-layer thicknesses below are measured along this coordinate d_n.
+
+
+--------------------------------------------------------------------------------
+ STEP 2 — EDGE VELOCITY  U_max[i]
+--------------------------------------------------------------------------------
+For every station i the edge (free-stream) velocity is taken as the maximum
+streamwise velocity in the LOWER HALF of the domain, normalised by U_infty:
+
+        U_max[i] = max_j ( U[j,i] / U_infty )    for all j with
+                                                 d_n[j,i] < d_n[-1,i]/2
+
+(The lower-half restriction avoids picking up the top boundary.)
+
+If U_max[i] <= 0 (flow separated) a warning is logged and delta99 is set to the
+domain height d_n[-1,i].
+
+
+--------------------------------------------------------------------------------
+ STEP 3 — 99% BOUNDARY-LAYER THICKNESS  delta99[i]
+--------------------------------------------------------------------------------
+The velocity profile is normalised by its edge value:
+
+        U_tmp[j] = U[j,i] / U_max[i]
+
+Starting from the free stream (j = Ny-2) and scanning INWARD toward the wall,
+find the outermost j where U_tmp[j] < 0.99. Between that cell j and the cell
+above it (j+1) the crossing of U/U_max = 0.99 is found by LINEAR INTERPOLATION:
+
+        dU = U_tmp[j+1] - U_tmp[j]
+        t  = (0.99 - U_tmp[j]) / dU
+        delta99[i] = d_n[j,i] + t * ( d_n[j+1,i] - d_n[j,i] )
+
+Special cases:
+  - if |dU| < 1e-10 :          delta99[i] = d_n[j,i]
+  - if no crossing is found :  delta99[i] = d_n[-1,i]  (BL fills the domain;
+                               a warning is logged)
+
+
+--------------------------------------------------------------------------------
+ STEP 4 — DISPLACEMENT THICKNESS  deltaStar[i]  (delta*)
+--------------------------------------------------------------------------------
+Integrated from the wall up to delta99 using Simpson's rule
+(scipy.integrate.simps). The set of cells used is those with d_n < delta99,
+and the edge point is appended explicitly:
+
+        y-nodes : [ d_n[index,i] , delta99[i] ]
+        u-ratio : [ U[index,i]/U_max[i] , 0.99 ]      (call this  U_U_infty)
+
+        delta*  =  integral_0^delta99 ( 1 - U/U_e ) dy
+                =  simps( 1 - U_U_infty , y-nodes )
+
+(Note: the appended edge value of the velocity ratio is 0.99, consistent with
+the 99% definition of the boundary-layer edge.)
+
+
+--------------------------------------------------------------------------------
+ STEP 5 — MOMENTUM THICKNESS  theta[i]
+--------------------------------------------------------------------------------
+Same integration nodes and same U_U_infty as Step 4:
+
+        theta  =  integral_0^delta99 ( U/U_e )( 1 - U/U_e ) dy
+               =  simps( U_U_infty * (1 - U_U_infty) , y-nodes )
+
+
+--------------------------------------------------------------------------------
+ STEP 6 — SHAPE FACTOR  H12[i]   (added in the text-output helper)
+--------------------------------------------------------------------------------
+        H12[i] = deltaStar[i] / theta[i]
+
+
+--------------------------------------------------------------------------------
+ STEP 7 — MOMENTUM-THICKNESS REYNOLDS NUMBER  Re_theta[i]
+--------------------------------------------------------------------------------
+        Re_theta[i] = U_infty * theta[i] / nu
+
+
+--------------------------------------------------------------------------------
+ STEP 8 — WALL PRESSURE GRADIENT  dpdx[i]    (length Nx-1)
+--------------------------------------------------------------------------------
+The pressure at the first cell row above the wall is used:
+
+        pb[i] = p[0,i]
+
+The streamwise derivative is taken with respect to ARC LENGTH along the bottom
+wall (not plain x), which is correct for the curved section:
+
+        ds[i]   = sqrt( (xc[i+1]-xc[i])^2 + (yc[0,i+1]-yc[0,i])^2 )
+        dpdx[i] = ( pb[i+1] - pb[i] ) / ds[i]
+
+Validation (logged, not stored): the same gradient is also computed from the
+mid-channel pressure and the relative L2 difference between wall and midline
+dp/ds is printed to the log.
+
+
+--------------------------------------------------------------------------------
+ STEP 9 — CLAUSER PRESSURE-GRADIENT PARAMETER  beta[i]   (length Nx-1)
+--------------------------------------------------------------------------------
+Defined between stations i and i+1, using face-averaged delta* and tau_w:
+
+        beta[i] = mean( deltaStar[i] + deltaStar[i+1] )
+                  / mean( tau_w[i]   + tau_w[i+1]   )
+                  * dpdx[i]
+
+(Physically beta = (delta*/tau_w) * dp/ds; for the ZPG target beta -> 0.)
+
+NOTE on the code as written: np.mean(deltaStar[i]+deltaStar[i+1]) takes the mean
+of a single scalar (the sum), i.e. it returns the SUM deltaStar[i]+deltaStar[i+1]
+unchanged; likewise for tau_w. Since the same operation is applied to numerator
+and denominator the factors cancel, so beta is effectively
+( deltaStar[i]+deltaStar[i+1] ) / ( tau_w[i]+tau_w[i+1] ) * dpdx[i],
+i.e. the average-of-faces interpretation holds.
+
+
+--------------------------------------------------------------------------------
+ OBJECTIVE (used by the optimiser, in calc_obj)
+--------------------------------------------------------------------------------
+A streamwise window is selected by excluding fractions in_exc (inlet) and
+out_exc (outlet) of the stations. Inside the window:
+
+        obj = || beta_eval - beta_target || / sqrt(N_eval)
+
+i.e. the RMS deviation of beta from the target distribution (beta_target_val,
+constant for the ZPG case). This scalar is what the Bayesian optimisation
+minimises.
+
+
+--------------------------------------------------------------------------------
+ ARRAY LENGTHS (quick reference)
+--------------------------------------------------------------------------------
+  length Nx    :  delta99, deltaStar, theta, H12, Re_theta, U_max, tau_w, xc
+  length Nx-1  :  dpdx, beta        (defined between station i and i+1)
+
+================================================================================
